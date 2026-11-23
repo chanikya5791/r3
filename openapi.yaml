@@ -1,0 +1,295 @@
+openapi: 3.1.0
+info:
+  title: ShopLite Catalog API
+  version: 1.0.0
+  description: |
+    Products and stock (MongoDB), plus the order activity timeline and daily reports
+    that the jobs worker writes. Reading products is public; changing them needs an admin JWT
+    from the Users API.
+servers:
+  - url: http://localhost:3003
+tags:
+  - name: products
+  - name: activity
+  - name: reports
+  - name: health
+paths:
+  /health:
+    get:
+      tags: [health]
+      summary: Health check
+      responses:
+        '200':
+          description: Up
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: MongoDB is down
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+  /products:
+    get:
+      tags: [products]
+      summary: List and search products
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: q, in: query, description: Case-insensitive search in name, description and SKU, schema: { type: string } }
+        - { name: inStock, in: query, schema: { type: string, enum: ['true', 'false'] } }
+        - { name: sort, in: query, schema: { type: string, enum: [name, price_asc, price_desc, newest], default: name } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductPage' }
+        '400': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [products]
+      summary: Create a product (admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProduct' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /products/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProductId' }
+    get:
+      tags: [products]
+      summary: Get a product
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [products]
+      summary: Update a product (admin). SKU cannot be changed.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateProduct' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [products]
+      summary: Delete a product (admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /products/{id}/stock:
+    parameters:
+      - { $ref: '#/components/parameters/ProductId' }
+    get:
+      tags: [products]
+      summary: Current stock for a product
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Stock' }
+        '404': { $ref: '#/components/responses/Error' }
+  /categories:
+    get:
+      tags: [products]
+      summary: Categories with product counts
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [category, count]
+                      properties:
+                        category: { type: string }
+                        count: { type: integer }
+  /activity:
+    get:
+      tags: [activity]
+      summary: Order activity. Customers only see their own; admins see all.
+      description: With `orderId` the list is oldest-first (a timeline); without it, newest-first (a feed).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: orderId, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string, examples: [ORDER_PROCESSED] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Activity' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+  /reports/daily:
+    get:
+      tags: [reports]
+      summary: Daily order summary built by the jobs worker (admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: date, in: query, description: YYYY-MM-DD (UTC). Defaults to today., schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailySummary' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    ProductId:
+      name: id
+      in: path
+      required: true
+      description: 24-character hex MongoDB ObjectId
+      schema: { type: string }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Health:
+      type: object
+      required: [status, service, checks]
+      properties:
+        status: { type: string, enum: [ok, error] }
+        service: { type: string }
+        checks: { type: object, additionalProperties: { type: string, enum: [up, down] } }
+    CreateProduct:
+      type: object
+      required: [sku, name, category, priceCents, stock]
+      properties:
+        sku: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9-]{1,39}$', description: Stored upper-case; must be unique }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        category: { type: string, minLength: 1, maxLength: 50, description: Stored lower-case }
+        priceCents: { type: integer, minimum: 1 }
+        stock: { type: integer, minimum: 0 }
+    UpdateProduct:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        category: { type: string, minLength: 1, maxLength: 50 }
+        priceCents: { type: integer, minimum: 1 }
+        stock: { type: integer, minimum: 0 }
+    Product:
+      type: object
+      required: [id, sku, name, description, category, priceCents, stock, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{24}$' }
+        sku: { type: string }
+        name: { type: string }
+        description: { type: string }
+        category: { type: string }
+        priceCents: { type: integer, minimum: 1 }
+        stock: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProductPage:
+      type: object
+      required: [items, total, page, limit]
+      additionalProperties: false
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Product' } }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1 }
+    Stock:
+      type: object
+      required: [productId, sku, stock, inStock]
+      additionalProperties: false
+      properties:
+        productId: { type: string }
+        sku: { type: string }
+        stock: { type: integer, minimum: 0 }
+        inStock: { type: boolean }
+    Activity:
+      type: object
+      required: [id, orderId, userId, type, message, data, createdAt]
+      properties:
+        id: { type: string }
+        orderId: { type: string }
+        userId: { type: string }
+        type:
+          type: string
+          description: e.g. ORDER_RECEIVED, STOCK_RESERVED, ORDER_PROCESSED, ORDER_FAILED, ORDER_CANCELLED, STOCK_RELEASED
+        message: { type: string }
+        data: { type: object }
+        createdAt: { type: string, format: date-time }
+    DailySummary:
+      type: object
+      required: [date, ordersByStatus, orderCount, revenueCents, generatedAt]
+      properties:
+        date: { type: string, format: date }
+        ordersByStatus: { type: object, additionalProperties: { type: integer } }
+        orderCount: { type: integer, minimum: 0 }
+        revenueCents: { type: integer, minimum: 0 }
+        generatedAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}
