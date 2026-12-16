@@ -59,6 +59,15 @@ export class ProductRepository {
     return { items: docs.map(toProduct), total };
   }
 
+  async availability(productIds: string[]) {
+    const docs = await this.c.products.find({ _id: { $in: productIds.map((id) => new ObjectId(id)) } }).toArray();
+    const byId = new Map(docs.map((doc) => [doc._id.toHexString(), doc]));
+    return productIds.map((productId) => {
+      const product = byId.get(productId);
+      return { productId, name: product?.name ?? null, stock: product?.stock ?? null, unitPriceCents: product?.priceCents ?? null };
+    });
+  }
+
   async get(id: string): Promise<Product | null> {
     const _id = parseId(id);
     if (!_id) return null;

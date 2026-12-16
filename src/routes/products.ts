@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { conflict, notFound } from '../lib/errors';
 import { authenticate, requireRole } from '../middleware/auth';
 import { DuplicateSkuError, type ProductRepository } from '../productRepository';
@@ -12,6 +13,13 @@ export function productsRouter(products: ProductRepository, jwtSecret: string): 
     const query = listProductsQuerySchema.parse(req.query);
     const { items, total } = await products.list(query);
     res.json({ items, total, page: query.page, limit: query.limit });
+  });
+
+  router.post('/availability', async (req, res) => {
+    const { productIds } = z.object({
+      productIds: z.array(z.string().regex(/^[a-f0-9]{24}$/)).min(1).max(50),
+    }).strict().parse(req.body);
+    res.json({ items: await products.availability(productIds) });
   });
 
   router.get('/:id', async (req, res) => {
