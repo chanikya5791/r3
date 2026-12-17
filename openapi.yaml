@@ -3,7 +3,7 @@ info:
   title: ShopLite Catalog API
   version: 1.0.0
   description: |
-    Products and stock (MongoDB), plus the order activity timeline and daily reports
+    Products and stock (SQLite), plus the order activity timeline and daily reports
     that the jobs worker writes. Reading products is public; changing them needs an admin JWT
     from the Users API.
 servers:
@@ -25,7 +25,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
         '503':
-          description: MongoDB is down
+          description: SQLite is down
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
@@ -107,6 +107,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /products/{id}/stock:
     parameters:
       - { $ref: '#/components/parameters/ProductId' }
@@ -182,8 +183,90 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /internal/reservations:
+    post:
+      summary: Reserve all items atomically for an order, or reserve none
+      security: [{ workerKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, userId, items]
+              properties:
+                orderId: { type: string }
+                userId: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [productId, quantity]
+                    properties:
+                      productId: { type: string }
+                      quantity: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        '200': { description: Idempotent replay }
+        '201': { description: Reserved }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /internal/reservations/{orderId}:
+    parameters:
+      - { name: orderId, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Release stock once for the specified order
+      security: [{ workerKey: [] }]
+      responses:
+        '200': { description: Released or already absent }
+        '403': { $ref: '#/components/responses/Error' }
+  /internal/activity:
+    post:
+      summary: Append a uniquely identified timeline event
+      security: [{ workerKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, orderId, userId, type, message]
+              properties:
+                eventId: { type: string }
+                orderId: { type: string }
+                userId: { type: string }
+                type: { type: string }
+                message: { type: string }
+                data: { type: object }
+      responses:
+        '200': { description: Outcome with eventId and recorded flag }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /internal/reports/{day}:
+    parameters:
+      - { name: day, in: path, required: true, schema: { type: string, format: date } }
+    post:
+      summary: Publish the computed UTC daily order summary
+      security: [{ workerKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ordersByStatus, orderCount, revenueCents]
+              properties:
+                ordersByStatus: { type: object, additionalProperties: { type: integer } }
+                orderCount: { type: integer, minimum: 0 }
+                revenueCents: { type: integer, minimum: 0 }
+      responses:
+        '200': { description: Published }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
+    workerKey: { type: apiKey, in: header, name: X-ShopLite-Worker-Key }
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
   parameters:
     Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
@@ -192,7 +275,7 @@ components:
       name: id
       in: path
       required: true
-      description: 24-character hex MongoDB ObjectId
+      description: 24-character hex product identifier
       schema: { type: string }
   responses:
     Error:
@@ -293,3 +376,4 @@ components:
             code: { type: string }
             message: { type: string }
             details: {}
+
